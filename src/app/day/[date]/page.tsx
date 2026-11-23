@@ -3,7 +3,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { WITH_NAME, ensureExercise, flattenExercise, loadActiveExerciseNames, loadFavoriteNames, normalizeExerciseName, setFavorite } from '@/lib/exercises'
-import { parseSetStr, volOf, groupLabel } from '@/lib/parser'
+import { parseSetStr, toSetRows, volOf, groupLabel } from '@/lib/parser'
 import type { TrainingSet } from '@/lib/types'
 import Nav from '@/components/Nav'
 
@@ -106,18 +106,10 @@ export default function DayPage() {
       return
     }
     const displayOrder = orderFor(exCanonical)
-    for (const g of parsed.groups) {
-      if (g.type === 'weighted') {
-        for (const reps of g.repsArr) {
-          const row: any = { user_id: userId, exercise_id: exId, date, weight: g.weight, reps_arr: [reps], set_type: 'weighted', bw_reps: null, timed_seconds: null, wt_seconds: null, rest_note: parsed.rest, set_note: null, display_order: displayOrder }
-          const { data, error } = await supabase.from('training_sets').insert(row).select(WITH_NAME).single()
-          if (!error && data) setSets(prev => [...prev, flattenExercise(data)])
-        }
-      } else {
-        const row: any = { user_id: userId, exercise_id: exId, date, weight: g.type==='wt' ? g.weight : null, reps_arr: g.type==='bw' ? [g.reps] : [], set_type: g.type, bw_reps: g.type==='bw' ? g.reps : null, timed_seconds: g.type==='timed' ? g.seconds : null, wt_seconds: g.type==='wt' ? g.seconds : null, rest_note: parsed.rest, set_note: null, display_order: displayOrder }
-        const { data, error } = await supabase.from('training_sets').insert(row).select(WITH_NAME).single()
-        if (!error && data) setSets(prev => [...prev, flattenExercise(data)])
-      }
+    for (const f of toSetRows(parsed)) {
+      const row = { user_id: userId, exercise_id: exId, date, ...f, rest_note: parsed.rest, set_note: null, display_order: displayOrder }
+      const { data, error } = await supabase.from('training_sets').insert(row).select(WITH_NAME).single()
+      if (!error && data) setSets(prev => [...prev, flattenExercise(data)])
     }
     setExercises(prev => prev.includes(exCanonical) ? prev : [...prev, exCanonical].sort())
     setGroupOrder(prev => prev.includes(exCanonical) ? prev : [...prev, exCanonical])
@@ -130,30 +122,29 @@ export default function DayPage() {
     const exId = sets.find(s => s.exercise_name === name)?.exercise_id
     if (!exId) return
     const displayOrder = orderFor(name)
-    for (const g of p.groups) {
-      if (g.type === 'weighted') {
-        for (const reps of g.repsArr) {
-          const row: any = { user_id: userId, exercise_id: exId, date, weight: g.weight, reps_arr: [reps], set_type: 'weighted', bw_reps: null, timed_seconds: null, wt_seconds: null, rest_note: p.rest, set_note: null, display_order: displayOrder }
-          const { data, error } = await supabase.from('training_sets').insert(row).select(WITH_NAME).single()
-          if (!error && data) setSets(prev => [...prev, flattenExercise(data)])
-        }
-      } else {
-        const row: any = { user_id: userId, exercise_id: exId, date, weight: g.type==='wt' ? g.weight : null, reps_arr: g.type==='bw' ? [g.reps] : [], set_type: g.type, bw_reps: g.type==='bw' ? g.reps : null, timed_seconds: g.type==='timed' ? g.seconds : null, wt_seconds: g.type==='wt' ? g.seconds : null, rest_note: p.rest, set_note: null, display_order: displayOrder }
-        const { data, error } = await supabase.from('training_sets').insert(row).select(WITH_NAME).single()
-        if (!error && data) setSets(prev => [...prev, flattenExercise(data)])
-      }
+    for (const f of toSetRows(p)) {
+      const row = { user_id: userId, exercise_id: exId, date, ...f, rest_note: p.rest, set_note: null, display_order: displayOrder }
+      const { data, error } = await supabase.from('training_sets').insert(row).select(WITH_NAME).single()
+      if (!error && data) setSets(prev => [...prev, flattenExercise(data)])
     }
     setGroupOrder(prev => prev.includes(name) ? prev : [...prev, name])
     setInlineEx(null); setInlineVal('')
   }
 
+  // Edycja może rozbić serię na kilka: "20x8x8" nadpisuje edytowaną
+  // pierwszą serią 20x8, a resztę dopisuje jako nowe serie.
   async function handleEditSave(item: TrainingSet) {
     const p = parseSetStr(editVal)
-    if (!p || p.groups.length !== 1) return
-    const g = p.groups[0]
-    const row: any = { weight: g.type==='weighted' ? g.weight : g.type==='wt' ? g.weight : null, reps_arr: g.type==='weighted' ? g.repsArr : g.type==='bw' ? [g.reps] : [], set_type: g.type, bw_reps: g.type==='bw' ? g.reps : null, timed_seconds: g.type==='timed' ? g.seconds : null, wt_seconds: g.type==='wt' ? g.seconds : null }
-    await supabase.from('training_sets').update(row).eq('id', item.id)
-    setSets(prev => prev.map(s => s.id === item.id ? {...s, ...row} : s))
+    if (!p) return
+    const [first, ...more] = toSetRows(p)
+    const { error } = await supabase.from('training_sets').update(first).eq('id', item.id)
+    if (error) { console.error('edit set failed', error); return }
+    setSets(prev => prev.map(s => s.id === item.id ? { ...s, ...first } : s))
+    for (const f of more) {
+      const row = { user_id: userId, exercise_id: item.exercise_id, date, ...f, rest_note: p.rest ?? item.rest_note, set_note: null, display_order: item.display_order }
+      const { data, error } = await supabase.from('training_sets').insert(row).select(WITH_NAME).single()
+      if (!error && data) setSets(prev => [...prev, flattenExercise(data)])
+    }
     setEditId(null)
   }
 
