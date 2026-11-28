@@ -16,13 +16,31 @@ export async function loadActiveExerciseNames(): Promise<string[]> {
 
 // Tożsamością ćwiczenia jest exercise_id, a nazwa przychodzi z katalogu.
 // Wersja inner pozwala filtrować po nazwie: .ilike('exercises.name', ...).
-export const WITH_NAME = '*, exercises(name)'
-export const WITH_NAME_INNER = '*, exercises!inner(name)'
+// bodyweight_factor jedzie razem z nazwą, żeby serie dało się przeliczyć
+// z masą ciała (src/lib/volume.ts).
+export const WITH_NAME = '*, exercises(name, bodyweight_factor)'
+export const WITH_NAME_INNER = '*, exercises!inner(name, bodyweight_factor)'
 
-// Spłaszcza osadzoną nazwę do exercise_name, którego używają widoki.
+// Spłaszcza osadzone ćwiczenie do exercise_name i bodyweight_factor.
 export function flattenExercise(row: any) {
   const { exercises, ...rest } = row
-  return { ...rest, exercise_name: exercises.name as string }
+  return { ...rest, exercise_name: exercises.name as string, bodyweight_factor: Number(exercises.bodyweight_factor ?? 0) }
+}
+
+// Współczynniki masy ciała aktywnych ćwiczeń, po nazwie. Ćwiczenia, które
+// masy nie doliczają, mają 0.
+export async function loadBodyweightFactors(): Promise<Map<string, number>> {
+  const { data, error } = await supabase.from('exercises').select('name, bodyweight_factor')
+    .is('archived_at', null)
+  if (error) console.error('load bodyweight factors failed', error)
+  return new Map((data ?? []).map((e: any) => [e.name as string, Number(e.bodyweight_factor ?? 0)]))
+}
+
+export async function setBodyweightFactor(userId: string, name: string, factor: number) {
+  const { error } = await supabase.from('exercises').update({ bodyweight_factor: factor })
+    .eq('user_id', userId).eq('name', name)
+  if (error) console.error('bodyweight factor update failed', error)
+  return error
 }
 
 // Zwraca wpis z katalogu. Tworzy brakujące ćwiczenie, a zarchiwizowane

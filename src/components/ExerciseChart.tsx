@@ -1,26 +1,31 @@
 'use client'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { kgReps, totalLoad } from '@/lib/volume'
 
 // Wykresy postępu jednego ćwiczenia. Dwa panele, bo wartości mają różną skalę
 // (objętość sesji ~ tysiące kg, ciężar ~ setki) — na jednej osi siła byłaby płaską kreską.
-// Liczymy tylko serie z ciężarem (set_type 'weighted') — bw/timed/wt mają inne
-// jednostki i nie dają się nanieść na oś kg.
+// Liczymy tylko serie w kg: z ciężarem, a przy ćwiczeniu z masą ciała także
+// bez obciążenia. timed/wt mają inne jednostki i nie dają się nanieść na oś kg.
+// Przy masie ciała ciężar to ciężar łączny (masa + doczepiony), a doczepiony
+// ma osobny panel, bo na wspólnej osi jego zmiany byłyby niewidoczne.
 
 const C = { surface:'#181818', border:'#2a2a2a', grid:'#262626', text:'#e8e8e8', muted:'#555', muted2:'#888' }
 
-type Key = 'session' | 'top' | 'maxW' | 'e1rm'
+type Key = 'session' | 'top' | 'maxW' | 'e1rm' | 'added'
 
 interface Point {
   date: string; t: number
   session: number; top: number; topLabel: string
   maxW: number; maxWLabel: string
   e1rm: number; e1rmLabel: string
+  added: number; addedLabel: string
+  hasBw: boolean
 }
 
 interface Series { key: Key; label: string; short: string; color: string; dashed?: boolean; note: (p: Point) => string }
 
 // zero: oś od zera (sumy); bez tego oś startuje tuż pod minimum, żeby były widać małe zmiany.
-interface PanelDef { title: string; height: number; zero: boolean; series: Series[] }
+interface PanelDef { title: string; height: number; zero: boolean; series: Series[]; bwOnly?: boolean }
 
 const PANELS: PanelDef[] = [
   { title: 'Objętość sesji', height: 160, zero: true, series: [
@@ -33,7 +38,16 @@ const PANELS: PanelDef[] = [
     { key:'maxW', label:'Najwyższy ciężar',  short:'ciężar', color:'#c98500', note: p => p.maxWLabel },
     { key:'e1rm', label:'Szacowany 1RM',     short:'1RM',    color:'#d55181', dashed:true, note: p => p.e1rmLabel },
   ]},
+  { title: 'Doczepiony ciężar', height: 120, zero: false, bwOnly: true, series: [
+    { key:'added', label:'Najwyższy doczepiony', short:'doczepiony', color:'#2a9d8f', note: p => p.addedLabel },
+  ]},
 ]
+
+// "20+82kg" przy masie ciała, "100kg" bez niej.
+function loadLabel(s: any): string {
+  if (s.bw_kg == null) return `${s.weight}kg`
+  return s.weight ? `${s.weight}+${s.bw_kg}kg` : `${s.bw_kg}kg (MC)`
+}
 
 const kg = (n: number) => (Math.round(n * 10) / 10).toLocaleString('pl-PL') + ' kg'
 const fmtShort = (s: string) => { const [y,m,d]=s.split('-'); return `${d}.${m}.${y.slice(2)}` }
@@ -53,19 +67,27 @@ function niceScale(lo: number, hi: number): { min: number; max: number; step: nu
 export function buildPoints(sessions: { date: string; sets: any[] }[]): Point[] {
   const pts: Point[] = []
   for (const { date, sets } of sessions) {
-    const p: Point = { date, t: toT(date), session:0, top:0, topLabel:'', maxW:0, maxWLabel:'', e1rm:0, e1rmLabel:'' }
+    const p: Point = { date, t: toT(date), session:0, top:0, topLabel:'', maxW:0, maxWLabel:'', e1rm:0, e1rmLabel:'',
+      added:0, addedLabel:'', hasBw:false }
+    let maxWReps = 0, addedReps = 0
     for (const s of sets) {
-      if (s.set_type !== 'weighted' || !s.weight) continue
-      for (const r of s.reps_arr ?? []) {
+      const load = totalLoad(s)
+      if (!load) continue
+      if (s.bw_kg != null) p.hasBw = true
+      const added = s.weight ?? 0
+      for (const r of kgReps(s)) {
         if (!r) continue
-        const v = s.weight * r
+        const v = load * r
         p.session += v
-        if (v > p.top) { p.top = v; p.topLabel = `${s.weight}kg×${r}` }
-        if (s.weight > p.maxW || (s.weight === p.maxW && r > +p.maxWLabel.split('×')[1])) {
-          p.maxW = s.weight; p.maxWLabel = `${s.weight}kg×${r}`
+        if (v > p.top) { p.top = v; p.topLabel = `${loadLabel(s)}×${r}` }
+        if (load > p.maxW || (load === p.maxW && r > maxWReps)) {
+          p.maxW = load; maxWReps = r; p.maxWLabel = `${loadLabel(s)}×${r}`
         }
-        const e = epley(s.weight, r)
-        if (e > p.e1rm) { p.e1rm = e; p.e1rmLabel = `z ${s.weight}kg×${r}` }
+        if (added > p.added || (added === p.added && r > addedReps)) {
+          p.added = added; addedReps = r; p.addedLabel = `+${added}kg×${r}`
+        }
+        const e = epley(load, r)
+        if (e > p.e1rm) { p.e1rm = e; p.e1rmLabel = `z ${loadLabel(s)}×${r}` }
       }
     }
     if (p.session > 0) pts.push(p)
@@ -232,6 +254,10 @@ export default function ExerciseChart({ sessions }: { sessions: { date: string; 
   }, [showTable, pts.length > 0])
 
   if (allPts.length === 0) return null
+  const hasBw = allPts.some(p => p.hasBw)
+  const panels = PANELS.filter(pn => !pn.bwOnly || hasBw).map(pn => !hasBw ? pn : {
+    ...pn, series: pn.series.map(s => s.key === 'maxW' ? { ...s, label:'Najwyższy ciężar łączny', short:'łączny' } : s),
+  })
 
   const pill = (on: boolean): React.CSSProperties => ({
     background: on ? '#c8f135' : 'transparent', color: on ? '#111' : C.muted2,
@@ -265,7 +291,8 @@ export default function ExerciseChart({ sessions }: { sessions: { date: string; 
                 <th style={{ ...th, textAlign:'left', paddingLeft:0 }}>Data</th>
                 <th style={th}>Sesja</th>
                 <th style={th}>Top seria</th>
-                <th style={th}>Max ciężar</th>
+                <th style={th}>{hasBw ? 'Max łączny' : 'Max ciężar'}</th>
+                {hasBw && <th style={th}>Max doczepiony</th>}
                 <th style={th}>Szac. 1RM</th>
               </tr>
             </thead>
@@ -276,6 +303,7 @@ export default function ExerciseChart({ sessions }: { sessions: { date: string; 
                   <td style={th}>{kg(p.session)}</td>
                   <td style={th}>{kg(p.top)}</td>
                   <td style={th}>{p.maxWLabel}</td>
+                  {hasBw && <td style={th}>{p.addedLabel}</td>}
                   <td style={th}>{kg(p.e1rm)}</td>
                 </tr>
               ))}
@@ -284,7 +312,7 @@ export default function ExerciseChart({ sessions }: { sessions: { date: string; 
         </div>
       ) : (
         <div ref={wrapRef} style={{ width:'100%' }}>
-          {PANELS.map(pn => <Panel key={pn.title} def={pn} pts={pts} width={width} />)}
+          {panels.map(pn => <Panel key={pn.title} def={pn} pts={pts} width={width} />)}
           <div style={{ fontSize:10, color:C.muted, marginTop:-4 }}>1RM szacowany wzorem Epleya: ciężar × (1 + powt./30)</div>
         </div>
       )}

@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase'
 import { WITH_NAME, flattenExercise } from '@/lib/exercises'
 import Nav from '@/components/Nav'
 import CalendarView from '@/components/CalendarView'
+import { loadBodyWeights, withBodyweight } from '@/lib/volume'
 
 const T = { bg:'#0e0e0e',text:'#e8e8e8',accent:'#c8f135' }
 
@@ -21,7 +22,7 @@ async function loadDay(ds: string) {
     .order('created_at', { ascending: true })
   if (error) throw error
   const { data: n } = await supabase.from('training_notes').select('note').eq('date', ds).maybeSingle()
-  return { sets: (s ?? []).map(flattenExercise), note: n?.note ?? '' }
+  return { sets: withBodyweight((s ?? []).map(flattenExercise), await loadBodyWeights()), note: n?.note ?? '' }
 }
 
 function CalendarContent() {

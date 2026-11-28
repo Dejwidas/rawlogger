@@ -14,6 +14,9 @@ export interface TrainingSet {
   created_at: string
   wt_seconds: number | null
   display_order: number | null
+  // Z katalogu ćwiczeń i z withBodyweight (src/lib/volume.ts).
+  bodyweight_factor?: number
+  bw_kg?: number | null
 }
 
 export interface TrainingNote {

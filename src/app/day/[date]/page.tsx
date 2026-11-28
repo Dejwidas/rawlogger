@@ -2,8 +2,9 @@
 import { useEffect, useState, useCallback } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
-import { WITH_NAME, ensureExercise, flattenExercise, loadActiveExerciseNames, loadFavoriteNames, normalizeExerciseName, setFavorite } from '@/lib/exercises'
-import { parseSetStr, toSetRows, volOf, groupLabel } from '@/lib/parser'
+import { WITH_NAME, ensureExercise, flattenExercise, loadActiveExerciseNames, loadBodyweightFactors, loadFavoriteNames, normalizeExerciseName, setFavorite } from '@/lib/exercises'
+import { parseSetStr, toSetRows, groupLabel } from '@/lib/parser'
+import { bwKgFor, countsInKg, exerciseVolumeLabel, loadBodyWeights, withBodyweight, type BodyWeightEntry } from '@/lib/volume'
 import type { TrainingSet } from '@/lib/types'
 import Nav from '@/components/Nav'
 
@@ -41,6 +42,8 @@ export default function DayPage() {
   const [showHelp, setShowHelp]     = useState(false)
   const [groupOrder, setGroupOrder] = useState<string[]>([])
   const [noteStatus, setNoteStatus] = useState<{ ok: boolean, msg: string } | null>(null)
+  const [bodyWeights, setBodyWeights] = useState<BodyWeightEntry[]>([])
+  const [bwFactors, setBwFactors]     = useState<Map<string, number>>(new Map())
 
   useEffect(() => {
     supabase.auth.getSession().then(async ({ data: { session } }) => {
@@ -60,6 +63,8 @@ export default function DayPage() {
       setDayNote(noteData?.note ?? '')
       setDayTitle(noteData?.title ?? '')
       setFavorites(await loadFavoriteNames())
+      const [bws, factors] = await Promise.all([loadBodyWeights(), loadBodyweightFactors()])
+      setBodyWeights(bws); setBwFactors(factors)
     })
   }, [date])
 
@@ -80,8 +85,11 @@ export default function DayPage() {
   const parsed    = setStr.trim() ? parseSetStr(setStr) : null
   const acMatches = exName.trim() ? exercises.filter(e => e.toLowerCase().includes(exName.toLowerCase())) : []
 
+  // Podgląd wpisu przeliczony tak samo jak zapisane serie, z masą ciała.
+  const previewSets = parsed ? toSetRows(parsed).map(f => ({ ...f, bw_kg: bwKgFor(bwFactors.get(normalizeExerciseName(exName)), bodyWeights, date) })) : []
+
   const grouped: Record<string, TrainingSet[]> = {}
-  sets.forEach(s => {
+  withBodyweight(sets, bodyWeights).forEach(s => {
     if (!grouped[s.exercise_name]) grouped[s.exercise_name] = []
     grouped[s.exercise_name].push(s)
   })
@@ -289,9 +297,9 @@ async function moveGroup(exN: string, dir: -1 | 1) {
             <div style={{ fontSize:11, lineHeight:1.9, marginTop:4 }}>
               {parsed.groups.map((g, i) => <span key={i} style={tag}>{groupLabel(g)}</span>)}
               {parsed.rest && <span style={tag}>przerwa: {parsed.rest}</span>}
-              {parsed.groups.some(g => g.type === 'weighted') && (
+              {previewSets.some(countsInKg) && (
                 <span style={{ ...tag, color:T.accent, borderColor:T.accent+'44' }}>
-                  obj: {parsed.groups.filter(g => g.type === 'weighted').reduce((a, g) => a + volOf((g as any).weight, (g as any).repsArr), 0)} kg
+                  obj: {exerciseVolumeLabel(previewSets)}
                 </span>
               )}
             </div>
@@ -315,6 +323,12 @@ async function moveGroup(exN: string, dir: -1 | 1) {
                 <button onClick={() => toggleFavorite(exN)} style={{ background:'none', border:'none', cursor:'pointer', fontSize:14, color: favorites.includes(exN) ? T.accent : T.muted, padding:0, lineHeight:1 }}>
                   {favorites.includes(exN) ? '★' : '☆'}
                 </button>
+                {(items[0].bodyweight_factor ?? 0) > 0 && (
+                  <span title="Objętość z masą ciała" style={{ fontSize:10, fontWeight:400, fontFamily:'monospace', padding:'1px 7px', borderRadius:99, border:`1px solid ${T.border}`,
+                    color: items[0].bw_kg != null ? T.muted2 : T.danger }}>
+                    {items[0].bw_kg != null ? `+MC ${items[0].bw_kg} kg` : '+MC: brak wpisu masy'}
+                  </span>
+                )}
                 <button onClick={() => { setInlineEx(inlineEx===exN ? null : exN); setInlineVal('') }}
                   style={{ marginLeft:'auto', background:'none', border:`1px solid ${T.border}`, borderRadius:5, padding:'1px 8px', fontSize:10, cursor:'pointer', color:T.muted, fontFamily:'inherit' }}>
                   + seria
@@ -368,13 +382,7 @@ async function moveGroup(exN: string, dir: -1 | 1) {
               <div style={{ fontSize:11, color:T.muted, marginTop:6, borderTop:`1px solid ${T.border}`, paddingTop:6 }}>
                 objętość:{' '}
                 <span style={{ color:T.accent }}>
-                  {items.some(s => s.set_type==='weighted')
-                    ? items.filter(s=>s.set_type==='weighted').reduce((a,s)=>a+volOf(s.weight??0,s.reps_arr),0) + ' kg'
-                    : items.some(s => s.set_type==='wt')
-                    ? items.reduce((a,s)=>a+(s.weight??0)*(s.wt_seconds??0),0) + ' kg·s'
-                    : items.some(s => s.set_type==='timed')
-                    ? items.reduce((a,s)=>a+(s.timed_seconds?.reduce((b:number,t:number)=>b+t,0)??0),0) + 's'
-                    : items.reduce((a,s)=>a+(s.bw_reps??s.reps_arr?.[0]??0),0) + ' powt.'}
+                  {exerciseVolumeLabel(items)}
                 </span>
               </div>
             </div>

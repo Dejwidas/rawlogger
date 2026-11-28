@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
-import { ensureExercise, loadActiveExerciseNames, loadFavoriteNames, normalizeExerciseName, setFavorite } from '@/lib/exercises'
+import { ensureExercise, loadActiveExerciseNames, loadBodyweightFactors, loadFavoriteNames, normalizeExerciseName, setBodyweightFactor, setFavorite } from '@/lib/exercises'
+import { loadBodyWeights, withBodyweight } from '@/lib/volume'
 import Nav from '@/components/Nav'
 import ExerciseChart from '@/components/ExerciseChart'
 
@@ -44,6 +45,7 @@ export default function FilterPage() {
   const [renameBusy, setRenameBusy]   = useState(false)
   const [mergeAsk, setMergeAsk]       = useState<{ from: string; into: string }|null>(null)
   const [manageMsg, setManageMsg]     = useState<RenameMsg|null>(null)
+  const [bwFactors, setBwFactors]     = useState<Map<string, number>>(new Map())
 
   useEffect(() => {
     supabase.auth.getSession().then(async ({ data: { session } }) => {
@@ -66,6 +68,7 @@ export default function FilterPage() {
 
     // load favorites
     setFavorites(await loadFavoriteNames())
+    setBwFactors(await loadBodyweightFactors())
 
     // Liczba sesji liczona po stronie serwera. Wcześniej szło to przez
     // pobranie całej tabeli training_sets i zliczanie unikalnych dat w JS,
@@ -91,6 +94,17 @@ export default function FilterPage() {
       await setFavorite(userId, name, true)
       setFavorites(prev => [...prev, name].sort())
     }
+  }
+
+  // Przełącza doliczanie masy ciała. Na razie tylko 0 albo cała masa (1).
+  async function toggleBodyweight(name: string) {
+    const factor = (bwFactors.get(name) ?? 0) > 0 ? 0 : 1
+    const error = await setBodyweightFactor(userId, name, factor)
+    if (error) {
+      setManageMsg({ ok:false, text:`Nie zapisano: ${error.message}${error.code ? ` [${error.code}]` : ''}` })
+      return
+    }
+    setBwFactors(prev => new Map(prev).set(name, factor))
   }
 
   async function addExercise() {
@@ -200,11 +214,16 @@ export default function FilterPage() {
     const query = (name ?? q).trim()
     if (!query) return
     setQ(query); setAcOpen(false)
-    const { data } = await supabase.from('training_sets')
-      .select('date, weight, reps_arr, set_type, bw_reps, timed_seconds, wt_seconds, exercises!inner(name)')
-      .ilike('exercises.name', query).order('date', { ascending:false })
+    const [{ data, error }, bws] = await Promise.all([
+      supabase.from('training_sets')
+        .select('date, weight, reps_arr, set_type, bw_reps, timed_seconds, wt_seconds, exercises!inner(name, bodyweight_factor)')
+        .ilike('exercises.name', query).order('date', { ascending:false }),
+      loadBodyWeights(),
+    ])
+    if (error) console.error('filter sets failed', error)
+    const rows = withBodyweight((data ?? []).map((s: any) => ({ ...s, bodyweight_factor: Number(s.exercises.bodyweight_factor ?? 0) })), bws)
     const byDate: Record<string,any[]> = {}
-    data?.forEach((s: any) => { if(!byDate[s.date])byDate[s.date]=[]; byDate[s.date].push(s) })
+    rows.forEach((s: any) => { if(!byDate[s.date])byDate[s.date]=[]; byDate[s.date].push(s) })
     setResults(Object.entries(byDate).map(([date,sets])=>({date,sets})))
   }
 
@@ -258,6 +277,9 @@ export default function FilterPage() {
               </div>
 
               <div style={lbl}>Lista ćwiczeń ({exercises.length})</div>
+              <div style={{ fontSize:11, color:T.muted, marginBottom:4 }}>
+                +MC — objętość liczona z masą ciała (z wpisów w Narzędziach → Masa ciała)
+              </div>
               {manageMsg && (
                 <div style={{ fontSize:11, color: manageMsg.ok ? T.accent : T.danger, marginTop:6, lineHeight:1.6 }}>
                   {manageMsg.text}
@@ -318,6 +340,9 @@ export default function FilterPage() {
                           {favorites.includes(ex) ? '★' : '☆'}
                         </button>
                         <span style={{ flex:1, color:T.text }}>{ex}</span>
+                        <button title="Uwzględniaj masę ciała w objętości"
+                          style={b((bwFactors.get(ex) ?? 0) > 0, { padding:'2px 10px', fontSize:11 })}
+                          onClick={() => toggleBodyweight(ex)}>+MC</button>
                         <button style={b(false, { padding:'2px 10px', fontSize:11 })}
                           onClick={() => { setRenameId(ex); setRenameVal(ex); setRenameMsg(null); setMergeAsk(null); setManageMsg(null) }}>zmień nazwę</button>
                         <button style={b(false, { padding:'2px 10px', fontSize:11, borderColor:T.border, color:T.muted })}

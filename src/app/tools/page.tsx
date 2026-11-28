@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { WITH_NAME_INNER, flattenExercise, loadActiveExerciseNames, loadFavoriteNames } from '@/lib/exercises'
-import { volOf } from '@/lib/parser'
+import { countsInKg, loadBodyWeights, setVolume, withBodyweight } from '@/lib/volume'
 import Nav from '@/components/Nav'
 
 const T = { bg:'#0e0e0e',surface:'#181818',surface2:'#222',border:'#2a2a2a',border2:'#383838',text:'#e8e8e8',muted:'#555',muted2:'#888',accent:'#c8f135' }
@@ -97,17 +97,19 @@ export default function ToolsPage() {
   async function calcVolume() {
     if (!volQ.trim()) return
     let query = supabase.from('training_sets')
-      .select('weight, reps_arr, set_type, bw_reps, timed_seconds, wt_seconds, date, exercises!inner(name)')
+      .select('weight, reps_arr, set_type, bw_reps, timed_seconds, wt_seconds, date, exercises!inner(name, bodyweight_factor)')
       .ilike('exercises.name', volQ.trim())
     if (volFrom) query = query.gte('date', volFrom)
     if (volTo)   query = query.lte('date', volTo)
-    const { data } = await query
-    if (!data) return
+    const [{ data: raw, error }, bws] = await Promise.all([query, loadBodyWeights()])
+    if (error) { console.error('volume query failed', error); return }
+    if (!raw) return
+    const data = withBodyweight(raw.map((r: any) => ({ ...r, bodyweight_factor: Number(r.exercises.bodyweight_factor ?? 0) })), bws)
     const sessions = new Set(data.map((r: any) => r.date)).size
     let total = 0
     const setCount = data.length
     data.forEach((r: any) => {
-      if (r.set_type === 'weighted') total += volOf(r.weight ?? 0, r.reps_arr ?? [])
+      if (countsInKg(r)) total += setVolume(r)
       else if (r.set_type === 'timed') total += r.timed_seconds?.reduce((a: number, t: number) => a+t, 0) ?? 0
       else if (r.set_type === 'wt') total += (r.weight ?? 0) * (r.wt_seconds ?? 0)
       else total += r.bw_reps ?? 0

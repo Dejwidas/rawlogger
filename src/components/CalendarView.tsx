@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { exerciseVolumeLabel } from '@/lib/volume'
 
 const T = { surface:'#181818',surface2:'#222',border:'#2a2a2a',border2:'#383838',text:'#e8e8e8',muted:'#555',muted2:'#888',accent:'#c8f135',danger:'#ff4444' }
 const card: React.CSSProperties = { background:T.surface, border:`1px solid ${T.border}`, borderRadius:10, padding:'14px 16px', marginBottom:10 }
@@ -8,16 +9,6 @@ const DAYS = ['Pon','Wt','Śr','Czw','Pt','Sob','Nd']
 const fmtDate = (s: string) => { const [y,m,d]=s.split('-'); return `${d}.${m}.${y}` }
 const todayStr = () => new Date().toISOString().slice(0,10)
 
-function exVol(items: any[]): string {
-  if (items.some(s => s.set_type === 'weighted'))
-    return items.filter(s => s.set_type==='weighted')
-      .reduce((a,s) => a + (s.weight??0) * (s.reps_arr?.reduce((b:number,r:number)=>b+r,0)??0), 0) + ' kg'
-  if (items.some(s => s.set_type === 'wt'))
-    return items.reduce((a,s) => a + (s.weight??0)*(s.wt_seconds??0), 0) + ' kg·s'
-  if (items.some(s => s.set_type === 'timed'))
-    return items.reduce((a,s) => a + (s.timed_seconds?.reduce((b:number,t:number)=>b+t,0)??0), 0) + 's'
-  return items.reduce((a,s) => a + (s.bw_reps ?? s.reps_arr?.[0] ?? 0), 0) + ' powt.'
-}
 
 function setLabel(item: any): string {
   if (item.set_type === 'weighted') return `${item.weight} kg × ${item.reps_arr?.join(' · ')} powt.`
@@ -161,7 +152,7 @@ export default function CalendarView({ initialDay, loadDays, loadDay, dayAction 
                   </div>
                 ))}
                 <div style={{ fontSize:11, color:T.muted, marginTop:4, paddingTop:4, borderTop:`1px solid ${T.border}` }}>
-                  objętość: <span style={{ color:T.accent }}>{exVol(items)}</span>
+                  objętość: <span style={{ color:T.accent }}>{exerciseVolumeLabel(items)}</span>
                 </div>
               </div>
             ))

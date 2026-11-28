@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { WITH_NAME_INNER, flattenExercise, loadActiveExerciseNames, loadFavoriteNames } from '@/lib/exercises'
 import Nav from '@/components/Nav'
+import { countsInKg, kgReps, loadBodyWeights, setVolume, totalLoad, withBodyweight } from '@/lib/volume'
 
 const T = { bg:'#0e0e0e',surface:'#181818',surface2:'#222',border:'#2a2a2a',border2:'#383838',text:'#e8e8e8',muted:'#555',muted2:'#888',accent:'#c8f135' }
 const card: React.CSSProperties = { background:T.surface, border:`1px solid ${T.border}`, borderRadius:10, padding:'14px 16px', marginBottom:10 }
@@ -12,13 +13,17 @@ const lbl: React.CSSProperties = { fontSize:11, color:T.muted2, marginBottom:4, 
 const fmtDate = (s: string) => { const [y,m,d]=s.split('-'); return `${d}.${m}.${y}` }
 const sumReps = (arr: number[] | null | undefined) => (arr ?? []).reduce((s, n) => s + n, 0)
 
+// "20 + 82 MC" przy masie ciała, "100" bez niej.
+const loadText = (r: any) => r.bw_kg == null ? `${r.weight}` : `${r.weight ?? 0} + ${r.bw_kg} MC`
+
 const DEFAULT_RECORD_COUNT = 5
 
 function RecordSection({
   title, valueUnit, items, showAll, onToggle,
 }: {
   title: string
-  valueUnit: 'weight' | 'volume'
+  // weight: doczepiony ciężar, total: z masą ciała, volume: objętość serii
+  valueUnit: 'weight' | 'total' | 'volume'
   items: any[]
   showAll: boolean
   onToggle: () => void
@@ -38,11 +43,11 @@ function RecordSection({
         <>
           <div style={{ display:'flex', justifyContent:'space-between', fontSize:10, color:T.muted, marginBottom:6, paddingBottom:6, borderBottom:`1px solid ${T.border}` }}>
             <span>MIEJSCE · DATA</span>
-            <span>{valueUnit === 'weight' ? 'CIĘŻAR' : 'OBJĘTOŚĆ'}</span>
+            <span>{valueUnit === 'volume' ? 'OBJĘTOŚĆ' : 'CIĘŻAR'}</span>
           </div>
           {visible.map((r, i) => {
-            const repsSum = sumReps(r.reps_arr)
-            const value = valueUnit === 'weight' ? r.weight : r.weight * repsSum
+            const reps = kgReps(r)
+            const value = valueUnit === 'weight' ? r.weight : valueUnit === 'total' ? totalLoad(r) : setVolume(r)
             return (
               <div key={r.id} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'9px 0', borderBottom:`1px solid ${T.border}`, fontSize:12 }}>
                 <div style={{ display:'flex', alignItems:'baseline', gap:10 }}>
@@ -50,9 +55,9 @@ function RecordSection({
                   <div>
                     <span style={{ color:T.text, fontFamily:'monospace' }}>{fmtDate(r.date)}</span>
                     <span style={{ display:'block', fontSize:10, color:T.muted, marginTop:2, fontFamily:'monospace' }}>
-                      {valueUnit === 'weight'
-                        ? `×${r.reps_arr?.join('·')} powt.`
-                        : `${r.weight} kg × ${repsSum} powt.`}
+                      {valueUnit === 'weight' ? `×${reps.join('·')} powt.`
+                        : valueUnit === 'total' ? `${loadText(r)} kg × ${reps.join('·')} powt.`
+                        : `${loadText(r)} kg × ${sumReps(reps)} powt.`}
                     </span>
                   </div>
                 </div>
@@ -89,6 +94,9 @@ export default function RecordsPage() {
   // Dwie kategorie rekordów dla wybranego ćwiczenia
   const [weightResults, setWeightResults] = useState<any[]|null>(null)
   const [volumeResults, setVolumeResults] = useState<any[]|null>(null)
+  // Ćwiczenie z masą ciała: osobno ciężar łączny i doczepiony.
+  const [totalResults, setTotalResults]   = useState<any[]|null>(null)
+  const [showAllTotal, setShowAllTotal]   = useState(false)
   const [showAllWeight, setShowAllWeight] = useState(false)
   const [showAllVolume, setShowAllVolume] = useState(false)
 
@@ -128,6 +136,7 @@ export default function RecordsPage() {
       favResults.sort((a, b) => b.weight - a.weight)
       setResults(favResults)
       setWeightResults(null)
+      setTotalResults(null)
       setVolumeResults(null)
       return
     }
@@ -137,19 +146,17 @@ export default function RecordsPage() {
       let query = supabase.from('training_sets').select(WITH_NAME_INNER).ilike('exercises.name', q.trim())
       if (from) query = query.gte('date', from)
       if (to)   query = query.lte('date', to)
-      const { data } = await query.limit(500)
-      const rows = (data ?? []).map(flattenExercise)
+      const [{ data, error }, bws] = await Promise.all([query.limit(500), loadBodyWeights()])
+      if (error) console.error('records search failed', error)
+      const rows = withBodyweight((data ?? []).map(flattenExercise), bws)
+      const kgRows = rows.filter(countsInKg)
+      const hasBw = rows.some(r => (r.bodyweight_factor ?? 0) > 0)
 
-      const weightSorted = [...rows].sort((a, b) => b.weight - a.weight)
-      const volumeSorted = [...rows].sort((a, b) => {
-        const va = a.weight * sumReps(a.reps_arr)
-        const vb = b.weight * sumReps(b.reps_arr)
-        return vb - va
-      })
-
-      setWeightResults(weightSorted)
-      setVolumeResults(volumeSorted)
+      setWeightResults(rows.filter(r => r.set_type === 'weighted').sort((a, b) => b.weight - a.weight))
+      setTotalResults(hasBw ? [...kgRows].sort((a, b) => totalLoad(b) - totalLoad(a)) : null)
+      setVolumeResults([...kgRows].sort((a, b) => setVolume(b) - setVolume(a)))
       setShowAllWeight(false)
+      setShowAllTotal(false)
       setShowAllVolume(false)
       setResults(null)
       return
@@ -162,6 +169,7 @@ export default function RecordsPage() {
     const { data } = await query
     setResults((data ?? []).map(flattenExercise))
     setWeightResults(null)
+    setTotalResults(null)
     setVolumeResults(null)
   }
 
@@ -180,7 +188,7 @@ export default function RecordsPage() {
           <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:12 }}>
             <div style={{ fontSize:11, color:T.muted2, textTransform:'uppercase', letterSpacing:'0.04em' }}>Rekordy</div>
             <button style={b(showFavOnly, { padding:'4px 12px', fontSize:11, borderRadius:99 })}
-              onClick={() => { setShowFavOnly(!showFavOnly); setResults(null); setWeightResults(null); setVolumeResults(null) }}>
+              onClick={() => { setShowFavOnly(!showFavOnly); setResults(null); setWeightResults(null); setTotalResults(null); setVolumeResults(null) }}>
               ★ ulubione
             </button>
           </div>
@@ -236,8 +244,17 @@ export default function RecordsPage() {
 
         {weightResults !== null && (
           <>
+            {totalResults !== null && (
+              <RecordSection
+                title="Najwyższy ciężar łączny (z masą ciała)"
+                valueUnit="total"
+                items={totalResults}
+                showAll={showAllTotal}
+                onToggle={() => setShowAllTotal(v => !v)}
+              />
+            )}
             <RecordSection
-              title="Najwyższy ciężar (1RM)"
+              title={totalResults !== null ? 'Najwyższy doczepiony ciężar' : 'Najwyższy ciężar (1RM)'}
               valueUnit="weight"
               items={weightResults}
               showAll={showAllWeight}
