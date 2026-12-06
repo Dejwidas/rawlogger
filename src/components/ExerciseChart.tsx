@@ -98,6 +98,18 @@ export function buildPoints(sessions: { date: string; sets: any[] }[]): Point[] 
 function Panel({ def, pts, width }: { def: PanelDef; pts: Point[]; width: number }) {
   const { title, series, zero } = def
   const [hover, setHover] = useState<number|null>(null)
+  const boxRef = useRef<HTMLDivElement>(null)
+
+  // Na dotyku zaznaczenie zostaje po zdjęciu palca (inaczej chmurka byłaby widoczna
+  // tylko pod palcem). Zdejmuje je dotknięcie poza tym wykresem.
+  useEffect(() => {
+    if (hover === null) return
+    const clear = (e: PointerEvent) => {
+      if (!boxRef.current?.contains(e.target as Node)) setHover(null)
+    }
+    document.addEventListener('pointerdown', clear)
+    return () => document.removeEventListener('pointerdown', clear)
+  }, [hover])
 
   const H = def.height
   const M = { top: 10, right: 12, bottom: 22, left: 52 }
@@ -152,7 +164,7 @@ function Panel({ def, pts, width }: { def: PanelDef; pts: Point[]; width: number
   const tipLeft = hp ? Math.min(Math.max(x(hp.t) - TIP_W / 2, 0), width - TIP_W) : 0
 
   return (
-    <div style={{ marginBottom:12 }}>
+    <div ref={boxRef} style={{ marginBottom:12 }}>
       <div style={{ display:'flex', alignItems:'center', gap:14, marginBottom:6, flexWrap:'wrap' }}>
         <span style={{ fontSize:11, color:C.muted2, textTransform:'uppercase', letterSpacing:'0.04em' }}>{title}</span>
         {series.length > 1 && series.map(s => (
@@ -196,7 +208,7 @@ function Panel({ def, pts, width }: { def: PanelDef; pts: Point[]; width: number
           ))}
 
           <rect x={M.left} y={0} width={iw} height={H} fill="transparent"
-            onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={() => setHover(null)} />
+            onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={e => { if (e.pointerType === 'mouse') setHover(null) }} />
         </svg>
 
         {hp && (
