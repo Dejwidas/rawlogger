@@ -2,7 +2,9 @@ import type { Metadata } from 'next'
 import type { Viewport } from 'next'
 import { Analytics } from '@vercel/analytics/next'
 import { UserProvider } from '@/lib/UserContext'
+import Script from 'next/script'
 import RegisterSW from '@/components/RegisterSW'
+import { textSizeBootScript } from '@/lib/ui'
 
 
 export const metadata: Metadata = {
@@ -32,9 +34,11 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="pl">
+    // Skrypt rozmiaru ustawia zoom na <html> przed hydracją.
+    <html lang="pl" suppressHydrationWarning>
       <body style={{ margin:0, background:'#0e0e0e', color:'#e8e8e8',
         fontFamily:'system-ui, sans-serif', minHeight:'100vh' }}>
+        <Script id="text-size" strategy="beforeInteractive">{textSizeBootScript}</Script>
         <UserProvider>
           {children}
         </UserProvider>

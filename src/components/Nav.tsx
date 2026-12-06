@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useUser } from '@/lib/UserContext'
 import { friendRequestCount } from '@/lib/friends'
 import BottomNav from '@/components/BottomNav'
+import { TEXT_SIZES, getTextSize, setTextSize, type TextSize } from '@/lib/ui'
 
 const T = { surface2:'#222', border:'#2a2a2a', muted2:'#888', accent:'#c8f135' }
 
@@ -22,6 +23,15 @@ export default function Nav() {
   const { email, nickname, userId } = useUser()
   const displayName = nickname?.trim() || email
   const [pending, setPending] = useState(0)
+  const [size, setSize] = useState<TextSize>('s')
+  useEffect(() => { setSize(getTextSize()) }, [])
+
+  // Jeden przycisk przełącza po kolei trzy rozmiary.
+  function cycleSize() {
+    const next = TEXT_SIZES[(TEXT_SIZES.findIndex(s => s.key === size) + 1) % TEXT_SIZES.length].key
+    setTextSize(next); setSize(next)
+  }
+  const sizeInfo = TEXT_SIZES.find(s => s.key === size)!
 
   // Liczba zaproszeń do mnie; strona Znajomi odświeża ją zdarzeniem.
   useEffect(() => {
@@ -38,6 +48,11 @@ export default function Nav() {
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16 }}>
           <span style={{ fontSize:20, fontWeight:700, letterSpacing:'-0.04em', color:T.accent }}>rawlogger</span>
           <div style={{ display:'flex', alignItems:'center', gap:6 }}>
+          <button onClick={cycleSize} title={`Rozmiar: ${sizeInfo.name} (stuknij, żeby zmienić)`} aria-label={`Rozmiar tekstu: ${sizeInfo.name}`}
+            style={{ background:'transparent', border:`1px solid ${T.border}`, borderRadius:7, padding:'4px 8px', minWidth:38,
+              fontSize:12, lineHeight:1, color:T.muted2, cursor:'pointer', fontFamily:'inherit', fontWeight:600 }}>
+            {sizeInfo.label}
+          </button>
           <Link href="/friends" title="Znajomi" aria-label={pending ? `Znajomi, ${pending} zaproszeń` : 'Znajomi'} style={{
             position:'relative', fontSize:14, lineHeight:1, padding:'4px 8px', textDecoration:'none',
             border:`1px solid ${path.startsWith('/friends') ? T.accent : T.border}`, borderRadius:7,

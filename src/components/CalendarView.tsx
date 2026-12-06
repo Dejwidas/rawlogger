@@ -123,7 +123,7 @@ export default function CalendarView({ initialDay, loadDays, loadDay, dayAction 
             }}>
               {d}
               {has && !isSel && (
-                <div style={{ position:'absolute', bottom:3, width:3, height:3, borderRadius:'50%', background:T.accent }} />
+                <div style={{ position:'absolute', bottom:4, width:6, height:6, borderRadius:'50%', background:T.accent }} />
               )}
             </div>
           )

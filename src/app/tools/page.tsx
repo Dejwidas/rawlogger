@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase'
 import { WITH_NAME_INNER, flattenExercise, loadActiveExerciseNames, loadFavoriteNames } from '@/lib/exercises'
 import { countsInKg, loadBodyWeights, setVolume, withBodyweight } from '@/lib/volume'
 import Nav from '@/components/Nav'
+import { actionBtn } from '@/lib/ui'
 
 const T = { bg:'#0e0e0e',surface:'#181818',surface2:'#222',border:'#2a2a2a',border2:'#383838',text:'#e8e8e8',muted:'#555',muted2:'#888',accent:'#c8f135' }
 const card: React.CSSProperties = { background:T.surface, border:`1px solid ${T.border}`, borderRadius:10, padding:'14px 16px', marginBottom:10 }
@@ -369,7 +370,7 @@ export default function ToolsPage() {
                 <span style={{ color:T.muted2, fontFamily:'monospace' }}>{fmtDate(w.date)}</span>
                 <span style={{ color:T.accent, fontWeight:600, fontFamily:'monospace' }}>{w.weight} kg</span>
                 <button onClick={() => deleteWeight(w.id)}
-                  style={{ background:'none', border:`1px solid ${T.border}`, borderRadius:5, padding:'1px 8px', fontSize:10, cursor:'pointer', color:T.muted, fontFamily:'inherit' }}>usuń</button>
+                  style={{ ...actionBtn }}>usuń</button>
               </div>
             ))}
           </div>

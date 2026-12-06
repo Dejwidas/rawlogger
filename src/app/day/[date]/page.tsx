@@ -7,6 +7,7 @@ import { parseSetStr, toSetRows, groupLabel } from '@/lib/parser'
 import { bwKgFor, countsInKg, exerciseVolumeLabel, loadBodyWeights, withBodyweight, type BodyWeightEntry } from '@/lib/volume'
 import type { TrainingSet } from '@/lib/types'
 import Nav from '@/components/Nav'
+import { actionBtn } from '@/lib/ui'
 
 const T = { bg:'#0e0e0e',surface:'#181818',surface2:'#222',border:'#2a2a2a',border2:'#383838',text:'#e8e8e8',muted:'#555',muted2:'#888',accent:'#c8f135',danger:'#ff4444' }
 const card: React.CSSProperties = { background:T.surface, border:`1px solid ${T.border}`, borderRadius:10, padding:'14px 16px', marginBottom:10 }
@@ -330,7 +331,7 @@ async function moveGroup(exN: string, dir: -1 | 1) {
                   </span>
                 )}
                 <button onClick={() => { setInlineEx(inlineEx===exN ? null : exN); setInlineVal('') }}
-                  style={{ marginLeft:'auto', background:'none', border:`1px solid ${T.border}`, borderRadius:5, padding:'1px 8px', fontSize:10, cursor:'pointer', color:T.muted, fontFamily:'inherit' }}>
+                  style={{ marginLeft:'auto', ...actionBtn }}>
                   + seria
                 </button>
               </div>
@@ -371,9 +372,9 @@ async function moveGroup(exN: string, dir: -1 | 1) {
                         else if (item.set_type==='bw')   setEditVal(`${item.bw_reps}`)
                         else if (item.set_type==='timed') setEditVal(item.timed_seconds?.map((s:number)=>s+'s').join(',') ?? '')
                         else if (item.set_type==='wt')   setEditVal(`${item.weight}x${item.wt_seconds}s`)
-                      }} style={{ marginLeft:4, background:'none', border:`1px solid ${T.border}`, borderRadius:5, padding:'1px 7px', fontSize:10, cursor:'pointer', color:T.muted, fontFamily:'inherit' }}>edytuj</button>
+                      }} style={{ marginLeft:4, ...actionBtn }}>edytuj</button>
                       <button onClick={() => removeSet(item.id)}
-                        style={{ marginLeft:'auto', background:'none', border:`1px solid ${T.border}`, borderRadius:5, padding:'1px 8px', fontSize:10, cursor:'pointer', color:T.muted, fontFamily:'inherit' }}>usuń</button>
+                        style={{ marginLeft:'auto', ...actionBtn }}>usuń</button>
                     </div>
                   )}
                 </div>
