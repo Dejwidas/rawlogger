@@ -1,6 +1,9 @@
 export interface TrainingSet {
   id: string
+  user_id: string
   exercise_id: string
+  // Pozycja planu, z której seria pochodzi (do zamiany na alternatywę).
+  plan_exercise_id: string | null
   // Do wyświetlania, z osadzonego exercises(name) przez flattenExercise.
   exercise_name: string
   date: string

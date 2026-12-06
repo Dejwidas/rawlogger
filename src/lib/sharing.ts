@@ -12,7 +12,7 @@ export interface SharedPlan {
   votes: number
   imports: number
   score: number
-  exercises: { name: string; note: string | null }[]
+  exercises: { name: string; note: string | null; alternatives: string[] }[]
 }
 
 export interface CatalogEntry {

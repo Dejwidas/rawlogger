@@ -48,6 +48,9 @@ export default function SharedPlanDetails({ plan, loginHref, onChange, onImporte
           <span style={{ fontSize:11, color:T.muted, fontFamily:'monospace', minWidth:20, paddingTop:1 }}>#{i+1}</span>
           <div style={{ flex:1 }}>
             <div style={{ color:T.text }}>{ex.name}</div>
+            {ex.alternatives.length > 0 && (
+              <div style={{ fontSize:12, color:T.muted2, marginTop:2 }}>lub: {ex.alternatives.join(', ')}</div>
+            )}
             {ex.note && <div style={{ fontSize:12, color:T.muted2, marginTop:2 }}>{ex.note}</div>}
           </div>
         </div>

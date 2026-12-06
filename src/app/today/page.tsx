@@ -5,8 +5,10 @@ import { supabase } from '@/lib/supabase'
 import { WITH_NAME, ensureExercise, flattenExercise, loadActiveExerciseNames, loadBodyweightFactors, loadFavoriteNames, normalizeExerciseName, setFavorite } from '@/lib/exercises'
 import { parseSetStr, toSetRows, groupLabel } from '@/lib/parser'
 import { bwKgFor, countsInKg, exerciseVolumeLabel, loadBodyWeights, withBodyweight, type BodyWeightEntry } from '@/lib/volume'
+import { loadSlotOptions, swapLoggedExercise, type ExerciseRef } from '@/lib/plans'
 import type { TrainingSet } from '@/lib/types'
 import Nav from '@/components/Nav'
+import { actionBtn } from '@/lib/ui'
 
 const T = { bg:'#0e0e0e',surface:'#181818',surface2:'#222',border:'#2a2a2a',border2:'#383838',text:'#e8e8e8',muted:'#555',muted2:'#888',accent:'#c8f135',danger:'#ff4444' }
 const card: React.CSSProperties = { background:T.surface, border:`1px solid ${T.border}`, borderRadius:10, padding:'14px 16px', marginBottom:10 }
@@ -40,6 +42,10 @@ export default function TodayPage() {
   const [noteStatus, setNoteStatus] = useState<{ ok: boolean, msg: string } | null>(null)
   const [bodyWeights, setBodyWeights] = useState<BodyWeightEntry[]>([])
   const [bwFactors, setBwFactors]     = useState<Map<string, number>>(new Map())
+  // Ćwiczenia do zamiany dla serii z planu, po pozycji planu.
+  const [slotOptions, setSlotOptions] = useState<Map<string, ExerciseRef[]>>(new Map())
+  const [swapFor, setSwapFor]         = useState<string|null>(null)
+  const [swapErr, setSwapErr]         = useState<{ name: string, text: string } | null>(null)
   const today = todayStr()
 
   useEffect(() => {
@@ -55,6 +61,9 @@ export default function TodayPage() {
       const order: string[] = []
       rows.forEach((s: any) => { if (!order.includes(s.exercise_name)) order.push(s.exercise_name) })
       setGroupOrder(order)
+      const slotIds = [...new Set(rows.map((s: TrainingSet) => s.plan_exercise_id).filter((id): id is string => !!id))]
+      loadSlotOptions(slotIds).then(setSlotOptions)
+        .catch(e => console.error('load plan alternatives failed', e))
       setExercises(await loadActiveExerciseNames())
       const { data: noteData } = await supabase.from('training_notes').select('note, title').eq('date', today).maybeSingle()
       setDayNote(noteData?.note ?? '')
@@ -177,6 +186,26 @@ async function moveGroup(exN: string, dir: -1 | 1) {
   }
 }
 
+  // Zamiana ćwiczenia z planu na inne z tej samej pozycji (np. sztanga → hantle).
+  async function swapExercise(fromName: string, planExerciseId: string, to: ExerciseRef) {
+    if (groupOrder.includes(to.name)) {
+      setSwapErr({ name: fromName, text: `„${to.name}” już jest dziś w dzienniku.` })
+      return
+    }
+    setSwapErr(null)
+    const group = sets.filter(s => s.exercise_name === fromName)
+    try {
+      const rows = await swapLoggedExercise(group, planExerciseId, to.id)
+      const oldIds = new Set(group.map(s => s.id))
+      setSets(prev => [...prev.filter(s => !oldIds.has(s.id)), ...rows])
+      setGroupOrder(prev => prev.map(n => n === fromName ? to.name : n))
+      setSwapFor(null)
+    } catch (e: any) {
+      console.error('swap exercise failed', e)
+      setSwapErr({ name: fromName, text: `Nie zamieniono: ${e.message}` })
+    }
+  }
+
   async function toggleFavorite(name: string) {
     if (favorites.includes(name)) {
       await setFavorite(userId, name, false)
@@ -296,6 +325,8 @@ async function moveGroup(exN: string, dir: -1 | 1) {
         {groupOrder.map((exN, idx) => {
           const items = grouped[exN]
           if (!items) return null
+          const slotId = items.find(s => s.plan_exercise_id)?.plan_exercise_id ?? null
+          const swapTo = (slotId && slotOptions.get(slotId)?.filter(o => o.id !== items[0].exercise_id)) || []
           return (
             <div key={exN} style={card}>
               <div style={{ fontSize:13, fontWeight:600, marginBottom:10, display:'flex', alignItems:'center', gap:8 }}>
@@ -316,11 +347,30 @@ async function moveGroup(exN: string, dir: -1 | 1) {
                     {items[0].bw_kg != null ? `+MC ${items[0].bw_kg} kg` : '+MC: brak wpisu masy'}
                   </span>
                 )}
+                {swapTo.length > 0 && (
+                  <button onClick={() => { setSwapFor(swapFor===exN ? null : exN); setSwapErr(null) }} title="Zamień na alternatywę z planu"
+                    style={{ marginLeft:'auto', ...actionBtn, background: swapFor===exN ? T.surface2 : 'none' }}>
+                    ⇄
+                  </button>
+                )}
                 <button onClick={() => { setInlineEx(inlineEx===exN ? null : exN); setInlineVal('') }}
-                  style={{ marginLeft:'auto', background:'none', border:`1px solid ${T.border}`, borderRadius:5, padding:'1px 8px', fontSize:10, cursor:'pointer', color:T.muted, fontFamily:'inherit' }}>
+                  style={{ marginLeft: swapTo.length > 0 ? 0 : 'auto', ...actionBtn }}>
                   + seria
                 </button>
               </div>
+
+              {swapFor === exN && slotId && (
+                <div style={{ display:'flex', flexWrap:'wrap', alignItems:'center', gap:6, marginBottom:10, fontSize:12, color:T.muted2 }}>
+                  zamień na:
+                  {swapTo.map(o => (
+                    <button key={o.id} onClick={() => swapExercise(exN, slotId, o)}
+                      style={{ background:'transparent', color:T.text, border:`1px solid ${T.border2}`, borderRadius:99, padding:'2px 10px', fontSize:12, cursor:'pointer', fontFamily:'inherit' }}>
+                      {o.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {swapErr?.name === exN && <div style={{ fontSize:11, color:T.danger, marginBottom:8 }}>{swapErr.text}</div>}
 
               {inlineEx === exN && (
                 <div style={{ display:'flex', gap:6, marginBottom:10 }}>
@@ -358,9 +408,9 @@ async function moveGroup(exN: string, dir: -1 | 1) {
                         else if (item.set_type==='bw')   setEditVal(`${item.bw_reps}`)
                         else if (item.set_type==='timed') setEditVal(item.timed_seconds?.map((s:number)=>s+'s').join(',') ?? '')
                         else if (item.set_type==='wt')   setEditVal(`${item.weight}x${item.wt_seconds}s`)
-                      }} style={{ marginLeft:4, background:'none', border:`1px solid ${T.border}`, borderRadius:5, padding:'1px 7px', fontSize:10, cursor:'pointer', color:T.muted, fontFamily:'inherit' }}>edytuj</button>
+                      }} style={{ marginLeft:4, ...actionBtn }}>edytuj</button>
                       <button onClick={() => removeSet(item.id)}
-                        style={{ marginLeft:'auto', background:'none', border:`1px solid ${T.border}`, borderRadius:5, padding:'1px 8px', fontSize:10, cursor:'pointer', color:T.muted, fontFamily:'inherit' }}>usuń</button>
+                        style={{ marginLeft:'auto', ...actionBtn }}>usuń</button>
                     </div>
                   )}
                 </div>
