@@ -4,6 +4,9 @@ import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { ensureExercise, loadActiveExerciseNames, loadBodyweightFactors, loadFavoriteNames, normalizeExerciseName, setBodyweightFactor, setFavorite } from '@/lib/exercises'
 import { loadBodyWeights, withBodyweight } from '@/lib/volume'
+import { CATEGORY_NAME_MAX, OTHER_KEY, addCategory, categoryErrorText, deleteCategory, groupByCategory, loadCategories,
+  loadExerciseCategoryIds, renameCategory, saveCategoryOrder, setExerciseCategory, type Category } from '@/lib/categories'
+import { actionBtn } from '@/lib/ui'
 import Nav from '@/components/Nav'
 import ExerciseChart from '@/components/ExerciseChart'
 
@@ -46,6 +49,13 @@ export default function FilterPage() {
   const [mergeAsk, setMergeAsk]       = useState<{ from: string; into: string }|null>(null)
   const [manageMsg, setManageMsg]     = useState<RenameMsg|null>(null)
   const [bwFactors, setBwFactors]     = useState<Map<string, number>>(new Map())
+  const [categories, setCategories]   = useState<Category[]>([])
+  const [catOf, setCatOf]             = useState<Map<string, string | null>>(new Map())
+  const [openCats, setOpenCats]       = useState<Set<string>>(new Set())
+  const [newCatName, setNewCatName]   = useState('')
+  const [catEdit, setCatEdit]         = useState<{ id: string; value: string } | null>(null)
+  const [catConfirmDel, setCatConfirmDel] = useState<string|null>(null)
+  const [catMsg, setCatMsg]           = useState<string|null>(null)
 
   useEffect(() => {
     supabase.auth.getSession().then(async ({ data: { session } }) => {
@@ -69,6 +79,14 @@ export default function FilterPage() {
     // load favorites
     setFavorites(await loadFavoriteNames())
     setBwFactors(await loadBodyweightFactors())
+
+    try {
+      const [cats, ofEx] = await Promise.all([loadCategories(), loadExerciseCategoryIds()])
+      setCategories(cats); setCatOf(ofEx)
+    } catch (e: any) {
+      console.error('load categories failed', e)
+      setCatMsg(`Nie wczytano kategorii: ${e.message}`)
+    }
 
     // Liczba sesji liczona po stronie serwera. Wcześniej szło to przez
     // pobranie całej tabeli training_sets i zliczanie unikalnych dat w JS,
@@ -105,6 +123,76 @@ export default function FilterPage() {
       return
     }
     setBwFactors(prev => new Map(prev).set(name, factor))
+  }
+
+  async function changeCategory(exName: string, categoryId: string | null) {
+    setCatMsg(null)
+    try {
+      await setExerciseCategory(userId, exName, categoryId)
+      setCatOf(prev => new Map(prev).set(exName, categoryId))
+    } catch (e: any) {
+      console.error('set exercise category failed', e)
+      setCatMsg(`Nie zapisano kategorii: ${categoryErrorText(e)}`)
+    }
+  }
+
+  async function createCategory() {
+    const name = normalizeExerciseName(newCatName)
+    if (!name) return
+    setCatMsg(null)
+    try {
+      const cat = await addCategory(userId, name, categories.length)
+      setCategories(prev => [...prev, cat]); setNewCatName('')
+    } catch (e: any) {
+      console.error('add category failed', e)
+      setCatMsg(`Nie dodano kategorii: ${categoryErrorText(e)}`)
+    }
+  }
+
+  async function saveCategoryName(id: string, raw: string) {
+    const name = normalizeExerciseName(raw)
+    const current = categories.find(c => c.id === id)
+    if (!name || name === current?.name) { setCatEdit(null); return }
+    setCatMsg(null)
+    try {
+      await renameCategory(id, name)
+      setCategories(prev => prev.map(c => c.id === id ? { ...c, name } : c)); setCatEdit(null)
+    } catch (e: any) {
+      console.error('rename category failed', e)
+      setCatMsg(`Nie zmieniono nazwy: ${categoryErrorText(e)}`)
+    }
+  }
+
+  async function removeCategory(id: string) {
+    setCatMsg(null)
+    try {
+      await deleteCategory(id)
+      setCategories(prev => prev.filter(c => c.id !== id))
+      setCatOf(prev => new Map([...prev].map(([n, c]) => [n, c === id ? null : c])))
+      setCatConfirmDel(null)
+    } catch (e: any) {
+      console.error('delete category failed', e)
+      setCatMsg(`Nie usunięto kategorii: ${categoryErrorText(e)}`)
+    }
+  }
+
+  async function moveCategory(id: string, dir: -1 | 1) {
+    const idx = categories.findIndex(c => c.id === id)
+    const to = idx + dir
+    if (to < 0 || to >= categories.length) return
+    const ordered = [...categories]
+    ;[ordered[idx], ordered[to]] = [ordered[to], ordered[idx]]
+    setCategories(ordered.map((c, i) => ({ ...c, position: i })))
+    try {
+      await saveCategoryOrder(ordered)
+    } catch (e: any) {
+      console.error('save category order failed', e)
+      setCatMsg(`Nie zapisano kolejności: ${categoryErrorText(e)}`)
+    }
+  }
+
+  function toggleCat(key: string) {
+    setOpenCats(prev => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
   }
 
   async function addExercise() {
@@ -229,12 +317,33 @@ export default function FilterPage() {
 
   const acMatches = q.trim() ? exercises.filter(e => e.toLowerCase().includes(q.toLowerCase())) : []
   const displayList = showFavOnly ? popular.filter(e => favorites.includes(e.name)) : popular
+  const browseGroups = groupByCategory(popular, e => e.name, catOf, categories)
+  const allOpen = browseGroups.length > 0 && browseGroups.every(g => openCats.has(g.key))
+  const manageGroups = groupByCategory(exercises, e => e, catOf, categories)
 
   const b = (primary: boolean, extra: React.CSSProperties = {}): React.CSSProperties => ({
     background:primary?T.accent:'transparent', color:primary?'#111':T.muted2,
     border:`1px solid ${primary?T.accent:T.border2}`, borderRadius:7, padding:'7px 16px',
     fontSize:12, cursor:'pointer', fontFamily:'inherit', fontWeight:primary?600:400, ...extra
   })
+
+  function renderExerciseRow(ex: PopularEx) {
+    return (
+      <div key={ex.name}
+        style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'8px 0', borderBottom:`1px solid ${T.border}`, fontSize:13 }}
+        onMouseEnter={e=>(e.currentTarget.style.background=T.surface2)}
+        onMouseLeave={e=>(e.currentTarget.style.background='')}>
+        <span onClick={() => doFilter(ex.name)} style={{ color:T.text, flex:1, cursor:'pointer' }}>{ex.name}</span>
+        <div style={{ display:'flex', alignItems:'center', gap:12 }}>
+          <span style={{ fontSize:11, color:T.muted, fontFamily:'monospace' }}>{ex.sessions} sesji</span>
+          <button onClick={() => toggleFavorite(ex.name)}
+            style={{ background:'none', border:'none', cursor:'pointer', fontSize:14, color: favorites.includes(ex.name) ? T.accent : T.muted, padding:0, lineHeight:1 }}>
+            {favorites.includes(ex.name) ? '★' : '☆'}
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   function setLabel(s: any): string {
     if (s.set_type==='weighted') return `${s.weight}kg×${s.reps_arr?.join('·')}`
@@ -276,7 +385,50 @@ export default function FilterPage() {
                 <button style={b(true, { padding:'7px 14px' })} onClick={addExercise}>Dodaj</button>
               </div>
 
-              <div style={lbl}>Lista ćwiczeń ({exercises.length})</div>
+              <div style={lbl}>Kategorie</div>
+              <div style={{ fontSize:11, color:T.muted2, marginBottom:6 }}>
+                Ćwiczenia bez kategorii są w „Pozostałe”. Usunięcie kategorii przenosi jej ćwiczenia właśnie tam.
+              </div>
+              <div style={{ marginBottom:8 }}>
+                {categories.map((c, i) => (
+                  <div key={c.id} style={{ display:'flex', alignItems:'center', gap:6, padding:'4px 0', borderBottom:`1px solid ${T.border}`, fontSize:13 }}>
+                    {catEdit?.id === c.id ? (
+                      <>
+                        <input style={{ ...inp, flex:1, fontSize:12, padding:'4px 8px' }} value={catEdit.value} autoFocus maxLength={CATEGORY_NAME_MAX}
+                          onChange={e => setCatEdit({ id: c.id, value: e.target.value })}
+                          onKeyDown={e => { if (e.key==='Enter') saveCategoryName(c.id, catEdit.value); if (e.key==='Escape') setCatEdit(null) }} />
+                        <button style={b(true, { padding:'3px 10px', fontSize:11 })} onClick={() => saveCategoryName(c.id, catEdit.value)}>OK</button>
+                        <button style={b(false, { padding:'3px 8px', fontSize:11 })} onClick={() => setCatEdit(null)}>✕</button>
+                      </>
+                    ) : catConfirmDel === c.id ? (
+                      <>
+                        <span style={{ flex:1, fontSize:12, color:T.danger }}>Usunąć „{c.name}”? Ćwiczenia trafią do „Pozostałe”.</span>
+                        <button style={b(false, { padding:'3px 10px', fontSize:11, borderColor:T.danger, color:T.danger })} onClick={() => removeCategory(c.id)}>Usuń</button>
+                        <button style={b(false, { padding:'3px 10px', fontSize:11 })} onClick={() => setCatConfirmDel(null)}>Anuluj</button>
+                      </>
+                    ) : (
+                      <>
+                        <span style={{ flex:1 }}>{c.name}</span>
+                        <button onClick={() => moveCategory(c.id, -1)} disabled={i===0} aria-label="W górę"
+                          style={{ background:'none', border:'none', cursor:i===0?'default':'pointer', color:i===0?T.muted:T.muted2, fontSize:14, padding:'0 4px' }}>↑</button>
+                        <button onClick={() => moveCategory(c.id, 1)} disabled={i===categories.length-1} aria-label="W dół"
+                          style={{ background:'none', border:'none', cursor:i===categories.length-1?'default':'pointer', color:i===categories.length-1?T.muted:T.muted2, fontSize:14, padding:'0 4px' }}>↓</button>
+                        <button style={actionBtn} onClick={() => { setCatEdit({ id: c.id, value: c.name }); setCatConfirmDel(null) }}>zmień nazwę</button>
+                        <button style={actionBtn} onClick={() => { setCatConfirmDel(c.id); setCatEdit(null) }}>usuń</button>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div style={{ display:'flex', gap:8, marginBottom:6 }}>
+                <input style={{ ...inp, flex:1, fontSize:12 }} value={newCatName} maxLength={CATEGORY_NAME_MAX}
+                  onChange={e => setNewCatName(e.target.value)} placeholder="Nowa kategoria, np. Przedramiona"
+                  onKeyDown={e => e.key==='Enter' && createCategory()} />
+                <button style={b(false, { padding:'6px 14px' })} onClick={createCategory}>Dodaj</button>
+              </div>
+              {catMsg && <div style={{ fontSize:11, color:T.danger, marginBottom:6 }}>{catMsg}</div>}
+
+              <div style={{ ...lbl, marginTop:16 }}>Lista ćwiczeń ({exercises.length})</div>
               <div style={{ fontSize:11, color:T.muted, marginBottom:4 }}>
                 +MC — objętość liczona z masą ciała (z wpisów w Narzędziach → Masa ciała)
               </div>
@@ -286,7 +438,12 @@ export default function FilterPage() {
                 </div>
               )}
               <div style={{ marginTop:6 }}>
-                {exercises.map(ex => (
+                {manageGroups.map(g => (
+                <div key={g.key}>
+                  <div style={{ fontSize:11, color:T.accent, marginTop:12, marginBottom:2, textTransform:'uppercase', letterSpacing:'0.04em' }}>
+                    {g.name} ({g.items.length})
+                  </div>
+                {g.items.map(ex => (
                   <div key={ex} style={{ borderBottom:`1px solid ${T.border}`, padding:'6px 0' }}>
                     {renameId === ex ? (
                       <div>
@@ -334,12 +491,18 @@ export default function FilterPage() {
                         <button style={b(false, { padding:'3px 10px', fontSize:11 })} onClick={() => setConfirmDel(null)}>Anuluj</button>
                       </div>
                     ) : (
-                      <div style={{ display:'flex', alignItems:'center', gap:8, fontSize:13 }}>
+                      <div style={{ display:'flex', alignItems:'center', gap:8, fontSize:13, flexWrap:'wrap' }}>
                         <button onClick={() => toggleFavorite(ex)}
                           style={{ background:'none', border:'none', cursor:'pointer', fontSize:14, color: favorites.includes(ex) ? T.accent : T.muted, padding:0, lineHeight:1 }}>
                           {favorites.includes(ex) ? '★' : '☆'}
                         </button>
-                        <span style={{ flex:1, color:T.text }}>{ex}</span>
+                        <span style={{ flex:1, color:T.text, minWidth:120 }}>{ex}</span>
+                        <select value={catOf.get(ex) ?? OTHER_KEY} aria-label={`Kategoria: ${ex}`}
+                          onChange={e => changeCategory(ex, e.target.value === OTHER_KEY ? null : e.target.value)}
+                          style={{ background:T.surface2, color:T.muted2, border:`1px solid ${T.border2}`, borderRadius:7, padding:'2px 6px', fontSize:11, fontFamily:'inherit' }}>
+                          {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                          <option value={OTHER_KEY}>Pozostałe</option>
+                        </select>
                         <button title="Uwzględniaj masę ciała w objętości"
                           style={b((bwFactors.get(ex) ?? 0) > 0, { padding:'2px 10px', fontSize:11 })}
                           onClick={() => toggleBodyweight(ex)}>+MC</button>
@@ -350,6 +513,8 @@ export default function FilterPage() {
                       </div>
                     )}
                   </div>
+                ))}
+                </div>
                 ))}
                 {exercises.length === 0 && <p style={{ fontSize:12, color:T.muted }}>Brak ćwiczeń.</p>}
               </div>
@@ -416,25 +581,33 @@ export default function FilterPage() {
 
               {results === null && (
                 <>
-                  <div style={{ fontSize:11, color:T.muted2, marginBottom:8, textTransform:'uppercase', letterSpacing:'0.04em' }}>
-                    {showFavOnly ? 'Ulubione' : 'Najpopularniejsze'}
+                  <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8 }}>
+                    <div style={{ fontSize:11, color:T.muted2, textTransform:'uppercase', letterSpacing:'0.04em' }}>
+                      {showFavOnly ? 'Ulubione' : 'Kategorie'}
+                    </div>
+                    {!showFavOnly && browseGroups.length > 0 && (
+                      <button style={actionBtn}
+                        onClick={() => setOpenCats(allOpen ? new Set() : new Set(browseGroups.map(g => g.key)))}>
+                        {allOpen ? 'zwiń wszystkie' : 'rozwiń wszystkie'}
+                      </button>
+                    )}
                   </div>
                   {displayList.length === 0 && <p style={{ fontSize:12, color:T.muted }}>Brak ćwiczeń.</p>}
-                  {displayList.map(ex => (
-                    <div key={ex.name}
-                      style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'8px 0', borderBottom:`1px solid ${T.border}`, fontSize:13 }}
-                      onMouseEnter={e=>(e.currentTarget.style.background=T.surface2)}
-                      onMouseLeave={e=>(e.currentTarget.style.background='')}>
-                      <span onClick={() => doFilter(ex.name)} style={{ color:T.text, flex:1, cursor:'pointer' }}>{ex.name}</span>
-                      <div style={{ display:'flex', alignItems:'center', gap:12 }}>
-                        <span style={{ fontSize:11, color:T.muted, fontFamily:'monospace' }}>{ex.sessions} sesji</span>
-                        <button onClick={() => toggleFavorite(ex.name)}
-                          style={{ background:'none', border:'none', cursor:'pointer', fontSize:14, color: favorites.includes(ex.name) ? T.accent : T.muted, padding:0, lineHeight:1 }}>
-                          {favorites.includes(ex.name) ? '★' : '☆'}
+                  {showFavOnly ? displayList.map(renderExerciseRow) : browseGroups.map(g => {
+                    const open = openCats.has(g.key)
+                    return (
+                      <div key={g.key}>
+                        <button onClick={() => toggleCat(g.key)} aria-expanded={open}
+                          style={{ display:'flex', alignItems:'center', gap:8, width:'100%', background:'none', border:'none', borderBottom:`1px solid ${T.border}`,
+                            padding:'10px 0', cursor:'pointer', fontFamily:'inherit', fontSize:13, fontWeight:600, color: open ? T.accent : T.text, textAlign:'left' }}>
+                          <span style={{ width:12, color:T.muted2 }}>{open ? '▾' : '▸'}</span>
+                          <span style={{ flex:1 }}>{g.name}</span>
+                          <span style={{ fontSize:11, fontWeight:400, color:T.muted2, fontFamily:'monospace' }}>{g.items.length}</span>
                         </button>
+                        {open && <div style={{ paddingLeft:20 }}>{g.items.map(renderExerciseRow)}</div>}
                       </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </>
               )}
             </>

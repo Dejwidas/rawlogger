@@ -58,6 +58,7 @@ export default function SettingsPage() {
     await supabase.from('training_plans').delete().eq('user_id', userId)
     // Katalog na końcu: klucze obce blokują usunięcie ćwiczenia, które ma jeszcze wpisy.
     await supabase.from('exercises').delete().eq('user_id', userId)
+    await supabase.from('exercise_categories').delete().eq('user_id', userId)
     await supabase.from('body_weight').delete().eq('user_id', userId)
     await supabase.from('user_profiles').delete().eq('id', userId)
     await supabase.auth.signOut()
